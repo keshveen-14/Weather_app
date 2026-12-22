@@ -1,0 +1,11 @@
+{
+  "name": "weather-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack weather app (React + Python/FastAPI + SQLite) by Keshveen Kaur",
+  "scripts": {
+    "install:all": "pip install -r requirements.txt && npm install --prefix client",
+    "build": "npm run build --prefix client",
+    "start": "npm run build && python server/main.py"
+  }
+}

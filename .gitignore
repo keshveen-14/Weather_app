@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+verify
+__pycache__
+.venv
+*.log
+*.err
+*.db
+*.db-wal
+*.db-shm
