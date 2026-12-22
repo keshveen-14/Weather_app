@@ -1,6 +1,7 @@
 import re
 from datetime import date, datetime, timedelta, timezone
 
+import fallback
 from geo import HttpError, get_json
 
 DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max,wind_speed_10m_max"
@@ -9,11 +10,15 @@ LIMITS = {"max_days": 31, "max_future_days": 15, "earliest": "1950-01-01"}
 
 
 def get_weather(lat, lon):
-    d = get_json(
-        "https://api.open-meteo.com/v1/forecast",
-        params={"latitude": lat, "longitude": lon, "current": CURRENT, "daily": DAILY, "forecast_days": 5, "timezone": "auto"},
-        timeout=12,
-    )
+    try:
+        d = get_json(
+            "https://api.open-meteo.com/v1/forecast",
+            params={"latitude": lat, "longitude": lon, "current": CURRENT, "daily": DAILY, "forecast_days": 5, "timezone": "auto"},
+            timeout=12,
+        )
+    except HttpError:
+        # Open-Meteo rate limits shared hosting IPs, so fall back to MET Norway.
+        return fallback.weather(lat, lon)
     c, dd = d["current"], d["daily"]
     return {
         "timezone": d["timezone"],
@@ -88,10 +93,16 @@ def get_range_temps(lat, lon, start, end):
                 out[day] = {"date": day, "max": d["temperature_2m_max"][i], "min": d["temperature_2m_min"][i], "code": d["weather_code"][i]}
 
     base = {"latitude": lat, "longitude": lon, "daily": fields, "timezone": "auto"}
-    if start < cut:
-        add(get_json("https://archive-api.open-meteo.com/v1/archive", params={**base, "start_date": start, "end_date": min(end, cut)}, timeout=12))
-    if end >= cut:
-        add(get_json("https://api.open-meteo.com/v1/forecast", params={**base, "start_date": max(start, cut), "end_date": end}, timeout=12))
+    try:
+        if start < cut:
+            add(get_json("https://archive-api.open-meteo.com/v1/archive", params={**base, "start_date": start, "end_date": min(end, cut)}, timeout=12))
+        if end >= cut:
+            add(get_json("https://api.open-meteo.com/v1/forecast", params={**base, "start_date": max(start, cut), "end_date": end}, timeout=12))
+    except HttpError as err:
+        # Backup source only covers the next week or so, so older ranges still report the error.
+        out = {d["date"]: d for d in fallback.range_temps(lat, lon, start, end)}
+        if not out:
+            raise err
 
     days = [out[k] for k in sorted(out)]
     if not days:
