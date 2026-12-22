@@ -1,5 +1,6 @@
 """Place search. OpenStreetMap Nominatim first (it knows landmarks), Open-Meteo as the fallback."""
 import re
+import time
 
 import requests
 
@@ -14,14 +15,41 @@ class HttpError(Exception):
         self.message = message
 
 
+_cache = {}
+CACHE_SECONDS = 600
+
+
 def get_json(url, headers=None, params=None, timeout=10):
-    try:
-        res = requests.get(url, headers=headers, params=params, timeout=timeout)
-    except requests.RequestException:
+    key = (url, tuple(sorted((params or {}).items())))
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+
+    res = None
+    for attempt in range(3):
+        try:
+            res = requests.get(url, headers=headers, params=params, timeout=timeout)
+        except requests.RequestException:
+            res = None
+        # Shared hosting IPs get rate limited (429); a short wait usually clears it.
+        if res is not None and res.status_code not in (429, 502, 503, 504):
+            break
+        if attempt < 2:
+            time.sleep(1.5 * (attempt + 1))
+
+    if res is None:
         raise HttpError(502, "The weather service could not be reached. Check your connection and try again.")
     if not res.ok:
         raise HttpError(502, f"The weather service returned an error ({res.status_code}). Try again in a moment.")
-    return res.json()
+    try:
+        data = res.json()
+    except ValueError:
+        raise HttpError(502, "The weather service sent an unreadable reply. Try again in a moment.")
+
+    if len(_cache) > 500:
+        _cache.clear()
+    _cache[key] = (time.time(), data)
+    return data
 
 
 def shape(name, region, country, lat, lon):
